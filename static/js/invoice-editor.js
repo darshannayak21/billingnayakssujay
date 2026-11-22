@@ -15,15 +15,17 @@ const InvoiceEditor = {
   isSaving: false,
   queuedSave: false,
 
-  // 2-Click Date Range Calendar Controller
+  // 2-Click Date Range / Advance Calendar Controller
   datePicker: {
     activeRowIndex: null,
+    mode: 'range', // 'range' (checkin/checkout) or 'advance'
     step: 1, // 1 = selecting checkin, 2 = selecting checkout
     tempCheckin: null,
     viewYear: 2026,
     viewMonth: 10, // 0-based: 10 = Nov
 
     open(rowIndex, triggerEl) {
+      this.mode = 'range';
       this.activeRowIndex = rowIndex;
       this.step = 1;
       const it = InvoiceEditor.items[rowIndex];
@@ -50,11 +52,40 @@ const InvoiceEditor = {
       pop.style.display = 'block';
     },
 
+    openForAdvance(rowIndex, triggerEl) {
+      this.mode = 'advance';
+      this.activeRowIndex = rowIndex;
+      this.step = 1;
+      const it = InvoiceEditor.items[rowIndex];
+      const rawAdv = (it && it.advance_date) ? it.advance_date : Utils.getTodayDMY();
+      const iso = Utils.dmyToISO(rawAdv);
+
+      if (iso) {
+        const parts = iso.split('-');
+        if (parts.length === 3) {
+          this.viewYear = parseInt(parts[0], 10);
+          this.viewMonth = parseInt(parts[1], 10) - 1;
+        }
+      }
+
+      this.render();
+
+      const pop = document.getElementById('date-range-popover');
+      const rect = triggerEl.getBoundingClientRect();
+      const popLeft = Math.max(10, Math.min(window.innerWidth - 270, rect.left + window.scrollX - 80));
+      const popTop = rect.bottom + window.scrollY + 6;
+
+      pop.style.left = `${popLeft}px`;
+      pop.style.top = `${popTop}px`;
+      pop.style.display = 'block';
+    },
+
     close() {
       const pop = document.getElementById('date-range-popover');
       if (pop) pop.style.display = 'none';
       this.activeRowIndex = null;
       this.step = 1;
+      this.mode = 'range';
     },
 
     prevMonth() {
@@ -83,7 +114,11 @@ const InvoiceEditor = {
       document.getElementById('cal-month-year').textContent = `${monthNames[this.viewMonth]} ${this.viewYear}`;
 
       const statusEl = document.getElementById('cal-status');
-      if (this.step === 1) {
+      if (this.mode === 'advance') {
+        const it = InvoiceEditor.items[this.activeRowIndex];
+        const advDateStr = it && it.advance_date ? it.advance_date : 'None';
+        statusEl.textContent = `Select Advance Date (Current: ${advDateStr})`;
+      } else if (this.step === 1) {
         statusEl.textContent = "Click 1: Select Check-in Date";
       } else {
         const dmyIn = Utils.isoToDMY(this.tempCheckin);
@@ -107,6 +142,7 @@ const InvoiceEditor = {
       const activeItem = InvoiceEditor.items[this.activeRowIndex];
       const curCheckinISO = (this.step === 2) ? this.tempCheckin : (activeItem ? Utils.dmyToISO(activeItem.checkin) : null);
       const curCheckoutISO = activeItem ? Utils.dmyToISO(activeItem.checkout) : null;
+      const curAdvanceISO = (this.mode === 'advance' && activeItem && activeItem.advance_date) ? Utils.dmyToISO(activeItem.advance_date) : null;
 
       for (let day = 1; day <= daysInMonth; day++) {
         const mStr = String(this.viewMonth + 1).padStart(2, '0');
@@ -114,12 +150,18 @@ const InvoiceEditor = {
         const iso = `${this.viewYear}-${mStr}-${dStr}`;
 
         let cls = 'popover-day-cell';
-        if (iso === curCheckinISO) {
-          cls += ' selected-in';
-        } else if (this.step === 1 && iso === curCheckoutISO) {
-          cls += ' selected-out';
-        } else if (this.step === 1 && curCheckinISO && curCheckoutISO && iso > curCheckinISO && iso < curCheckoutISO) {
-          cls += ' in-range';
+        if (this.mode === 'advance') {
+          if (iso === curAdvanceISO) {
+            cls += ' selected-in';
+          }
+        } else {
+          if (iso === curCheckinISO) {
+            cls += ' selected-in';
+          } else if (this.step === 1 && iso === curCheckoutISO) {
+            cls += ' selected-out';
+          } else if (this.step === 1 && curCheckinISO && curCheckoutISO && iso > curCheckinISO && iso < curCheckoutISO) {
+            cls += ' in-range';
+          }
         }
 
         daysHtml += `<div class="${cls}" data-date="${iso}">${day}</div>`;
@@ -130,6 +172,27 @@ const InvoiceEditor = {
 
     onDateClick(dateStr) {
       if (this.activeRowIndex === null || !InvoiceEditor.items[this.activeRowIndex]) return;
+
+      if (this.mode === 'advance') {
+        const advDMY = Utils.isoToDMY(dateStr);
+        const it = InvoiceEditor.items[this.activeRowIndex];
+        it.advance_date = advDMY;
+
+        // Update table cell in DOM
+        const rowEl = document.querySelector(`tr.data-row[data-index="${this.activeRowIndex}"]`);
+        if (rowEl) {
+          const dateDisp = rowEl.querySelector('.advance-date-display');
+          if (dateDisp) {
+            dateDisp.textContent = advDMY;
+            dateDisp.title = `Advance paid on ${advDMY}`;
+          }
+        }
+
+        this.close();
+        InvoiceEditor.showToast(`Advance Date: ${advDMY}`);
+        InvoiceEditor.scheduleAutosave(250);
+        return;
+      }
 
       if (this.step === 1) {
         // First click: sets Check-in
@@ -421,7 +484,7 @@ const InvoiceEditor = {
 
     const presets = this.getRoomPresets();
 
-    // Default 1st row with Cash 2350, Online 0, Qty 1
+    // Default 1st row with Cash 2350, Online 0, Advance 0, Qty 1
     this.items = [{
       description: presets[0] || 'A/C DELUXE ROOM',
       checkin: today,
@@ -429,6 +492,8 @@ const InvoiceEditor = {
       qty: 1,
       cash: 2350.00,
       online: 0.00,
+      advance: 0.00,
+      advance_date: '',
       amount: 2350.00
     }];
 
@@ -446,7 +511,7 @@ const InvoiceEditor = {
       const rowTotal = ((parseFloat(it.cash) || 0) + (parseFloat(it.online) || 0)) * (parseInt(it.qty) || 1);
       return `
         <tr class="data-row" data-index="${idx}">
-          <td style="text-align: center; color: #555; width: 36px; padding: 4px 1px; font-weight: 500;">
+          <td style="text-align: center; color: #555; width: 32px; padding: 4px 1px; font-weight: 500;">
             <div class="slno-wrapper" style="display: flex; align-items: center; justify-content: center; gap: 2px;">
               <span class="row-index-num" style="font-size: 11px;">${idx + 1}</span>
               ${this.items.length > 1 ? `
@@ -462,8 +527,8 @@ const InvoiceEditor = {
             </div>
           </td>
           
-          <!-- Room Description Combobox with quick dropdown showing all presets -->
-          <td style="width: 224px; padding: 4px;">
+          <!-- Room Description Combobox with quick dropdown showing all presets (175px) -->
+          <td style="width: 175px; padding: 4px;">
             <div class="room-desc-wrapper">
               <input type="text" class="inline-input cell-desc bold" data-index="${idx}" value="${Utils.escapeHtml(it.description)}" placeholder="Select or enter room..." autocomplete="off" />
               <button type="button" class="btn-room-dropdown" data-index="${idx}" title="Click to view all room presets">▼</button>
@@ -475,29 +540,47 @@ const InvoiceEditor = {
             </div>
           </td>
 
-          <!-- Check-in (85px, zero clipping) -->
-          <td style="width: 85px; padding: 4px 1px;">
-            <input type="text" class="inline-input cell-checkin" data-index="${idx}" value="${it.checkin}" style="text-align: center; cursor: pointer; font-size: 10.5px; padding: 2px 0; width: 100%; box-sizing: border-box;" title="Click to select Check-in & Check-out dates on calendar" readonly />
+          <!-- Check-in (75px, zero clipping) -->
+          <td style="width: 75px; padding: 4px 1px;">
+            <input type="text" class="inline-input cell-checkin" data-index="${idx}" value="${it.checkin}" style="text-align: center; cursor: pointer; font-size: 10px; padding: 2px 0; width: 100%; box-sizing: border-box;" title="Click to select Check-in & Check-out dates on calendar" readonly />
           </td>
 
-          <!-- Check-out (85px, zero clipping, auto-updates invoice date) -->
-          <td style="width: 85px; padding: 4px 1px;">
-            <input type="text" class="inline-input cell-checkout" data-index="${idx}" value="${it.checkout}" style="text-align: center; cursor: pointer; font-size: 10.5px; padding: 2px 0; width: 100%; box-sizing: border-box;" title="Click to select Check-in & Check-out dates on calendar" readonly />
+          <!-- Check-out (75px, zero clipping, auto-updates invoice date) -->
+          <td style="width: 75px; padding: 4px 1px;">
+            <input type="text" class="inline-input cell-checkout" data-index="${idx}" value="${it.checkout}" style="text-align: center; cursor: pointer; font-size: 10px; padding: 2px 0; width: 100%; box-sizing: border-box;" title="Click to select Check-in & Check-out dates on calendar" readonly />
           </td>
 
-          <!-- Qty (36px) -->
-          <td style="width: 36px; text-align: center; padding: 4px 1px;">
+          <!-- Qty (32px) -->
+          <td style="width: 32px; text-align: center; padding: 4px 1px;">
             <input type="number" min="1" class="inline-input cell-qty" data-index="${idx}" value="${it.qty || 1}" style="text-align: center; padding: 2px 0; width: 100%;" />
           </td>
 
-          <!-- Cash (72px, right-aligned, spinners removed) -->
-          <td style="width: 72px; text-align: right; padding: 4px 2px;">
+          <!-- Cash (64px, right-aligned, spinners removed) -->
+          <td style="width: 64px; text-align: right; padding: 4px 2px;">
             <input type="number" step="0.01" min="0" class="inline-input cell-cash bold" data-index="${idx}" value="${it.cash !== undefined ? it.cash : 0}" style="text-align: right; font-size: 11.5px; padding: 2px 2px; width: 100%;" placeholder="0" />
           </td>
 
-          <!-- Online (72px, right-aligned, spinners removed) -->
-          <td style="width: 72px; text-align: right; padding: 4px 2px;">
+          <!-- Online (64px, right-aligned, spinners removed) -->
+          <td style="width: 64px; text-align: right; padding: 4px 2px;">
             <input type="number" step="0.01" min="0" class="inline-input cell-online bold" data-index="${idx}" value="${it.online !== undefined ? it.online : 0}" style="text-align: right; font-size: 11.5px; padding: 2px 2px; width: 100%;" placeholder="0" />
+          </td>
+
+          <!-- Advance (93px, date on top, yellow calendar button + input) -->
+          <td style="width: 93px; padding: 2px 3px; vertical-align: middle; box-sizing: border-box;">
+            <div class="advance-cell-container" style="display: flex; flex-direction: column; width: 100%;">
+              <div class="advance-date-display" data-index="${idx}" title="${it.advance_date ? 'Advance paid on ' + it.advance_date : ''}">${it.advance_date || ''}</div>
+              <div style="display: flex; align-items: center; gap: 3px; width: 100%;">
+                <button type="button" class="btn-advance-calendar" data-index="${idx}" title="Select Advance payment date">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                  </svg>
+                </button>
+                <input type="number" step="0.01" min="0" class="inline-input cell-advance bold" data-index="${idx}" value="${it.advance !== undefined ? it.advance : 0}" style="flex: 1; min-width: 0; text-align: right; font-size: 11.5px; padding: 2px 2px; width: 100%;" placeholder="0" />
+              </div>
+            </div>
           </td>
 
           <!-- Row Total (110px, perfectly aligned to table boundary) -->
@@ -539,6 +622,8 @@ const InvoiceEditor = {
       qty: 1,
       cash: 2350.00,
       online: 0.00,
+      advance: 0.00,
+      advance_date: '',
       amount: 2350.00
     });
 
@@ -579,22 +664,26 @@ const InvoiceEditor = {
     let subtotal = 0;
     let totalCash = 0;
     let totalOnline = 0;
+    let totalAdvance = 0;
 
     this.items.forEach(it => {
       const q = parseInt(it.qty, 10) || 1;
       const c = parseFloat(it.cash) || 0;
       const o = parseFloat(it.online) || 0;
+      const a = parseFloat(it.advance) || 0;
       const rowAmt = (c + o) * q;
       it.amount = rowAmt;
 
       totalCash += (c * q);
       totalOnline += (o * q);
+      totalAdvance += a;
       subtotal += rowAmt;
     });
 
     subtotal = Math.round(subtotal * 100) / 100;
     totalCash = Math.round(totalCash * 100) / 100;
     totalOnline = Math.round(totalOnline * 100) / 100;
+    totalAdvance = Math.round(totalAdvance * 100) / 100;
 
     const cgstRate = parseFloat(this.settings ? this.settings.cgst_rate : 2.5) || 2.5;
     const sgstRate = parseFloat(this.settings ? this.settings.sgst_rate : 2.5) || 2.5;
@@ -608,9 +697,14 @@ const InvoiceEditor = {
     document.getElementById('val-sgst').textContent = Utils.formatCurrency(sgstAmt);
     document.getElementById('val-grand-total').textContent = `₹ ${Utils.formatCurrency(grandTotal)}`;
     document.getElementById('val-words').textContent = Utils.numberToWords(grandTotal);
-    document.getElementById('val-cash-online-summary').textContent = `Cash Total: ₹ ${Utils.formatCurrency(totalCash)}  |  Online Total: ₹ ${Utils.formatCurrency(totalOnline)}`;
+    
+    let summaryText = `Cash Total: ₹ ${Utils.formatCurrency(totalCash)}  |  Online Total: ₹ ${Utils.formatCurrency(totalOnline)}`;
+    if (totalAdvance > 0) {
+      summaryText += `  |  Advance Total: ₹ ${Utils.formatCurrency(totalAdvance)}`;
+    }
+    document.getElementById('val-cash-online-summary').textContent = summaryText;
 
-    this.currentTotals = { subtotal, totalCash, totalOnline, cgstRate, cgstAmt, sgstRate, sgstAmt, grandTotal };
+    this.currentTotals = { subtotal, totalCash, totalOnline, totalAdvance, cgstRate, cgstAmt, sgstRate, sgstAmt, grandTotal };
 
     // Live-sync active receipt card in sidebar to immediately reflect recalculated total
     if (this.currentInvoiceId) {
@@ -685,11 +779,22 @@ const InvoiceEditor = {
         this.items[idx].online = parseFloat(e.target.value) || 0;
         this.updateRowTotalCell(idx);
         this.recalculate();
+      } else if (e.target.classList.contains('cell-advance')) {
+        this.items[idx].advance = parseFloat(e.target.value) || 0;
+        this.recalculate();
       }
     });
 
-    // Table delegated click events (Dropdown menu, Calendar opener, Delete button)
+    // Table delegated click events (Dropdown menu, Calendar opener, Advance calendar, Delete button)
     tbody.addEventListener('click', (e) => {
+      // 0. Advance calendar button
+      const advBtn = e.target.closest('.btn-advance-calendar');
+      if (advBtn) {
+        const idx = parseInt(advBtn.dataset.index, 10);
+        this.datePicker.openForAdvance(idx, advBtn);
+        e.stopPropagation();
+        return;
+      }
       // 1. Room Preset dropdown button
       const dropBtn = e.target.closest('.btn-room-dropdown');
       if (dropBtn) {
@@ -759,7 +864,10 @@ const InvoiceEditor = {
       if (!e.target.closest('.room-desc-wrapper')) {
         document.querySelectorAll('.room-options-menu').forEach(m => m.classList.remove('open'));
       }
-      if (!e.target.closest('#date-range-popover') && !e.target.classList.contains('cell-checkin') && !e.target.classList.contains('cell-checkout')) {
+      if (!e.target.closest('#date-range-popover') &&
+          !e.target.classList.contains('cell-checkin') &&
+          !e.target.classList.contains('cell-checkout') &&
+          !e.target.closest('.btn-advance-calendar')) {
         this.datePicker.close();
       }
     });
@@ -1176,7 +1284,11 @@ const InvoiceEditor = {
 
       allInputs.forEach(inp => {
         const span = document.createElement('span');
-        const val = inp.value.trim();
+        let val = inp.value.trim();
+        if (inp.classList.contains('cell-advance')) {
+          const advNum = parseFloat(val) || 0;
+          val = advNum > 0 ? Utils.formatCurrency(advNum) : '0';
+        }
         const isBold = inp.classList.contains('bold') || window.getComputedStyle(inp).fontWeight >= 600;
         span.className = 'pdf-clean-text' + (isBold ? ' bold' : '');
         span.textContent = val; // Clean text only, zero placeholders!
@@ -1214,9 +1326,9 @@ const InvoiceEditor = {
         gstinRowHidden = true;
       }
 
-      // Hide add-row bar and room dropdowns during PDF capture
+      // Hide add-row bar, room dropdowns and calendar buttons during PDF capture
       const uiHiddenEls = [];
-      sheet.querySelectorAll('.add-row-bar, .btn-room-dropdown, .row-delete-btn, .room-options-menu').forEach(el => {
+      sheet.querySelectorAll('.add-row-bar, .btn-room-dropdown, .btn-advance-calendar, .row-delete-btn, .room-options-menu').forEach(el => {
         if (el.style.display !== 'none') {
           el.style.display = 'none';
           uiHiddenEls.push(el);
@@ -1316,6 +1428,8 @@ const InvoiceEditor = {
         qty: it.qty || 1,
         cash: it.cash !== undefined ? it.cash : (it.amount || 0),
         online: it.online !== undefined ? it.online : 0,
+        advance: it.advance !== undefined ? it.advance : 0,
+        advance_date: it.advance_date || '',
         amount: it.amount || 0
       };
     }) : [{
@@ -1325,6 +1439,8 @@ const InvoiceEditor = {
       qty: 1,
       cash: inv.subtotal,
       online: 0,
+      advance: 0,
+      advance_date: '',
       amount: inv.subtotal
     }];
 

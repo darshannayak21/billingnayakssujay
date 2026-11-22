@@ -186,15 +186,31 @@ const AppDB = {
         total_in_words: inv.total_in_words,
         notes: inv.notes,
         terms: inv.terms,
-        items: (itemsRows || []).map(it => ({
-          room: it.room_category,
-          checkin: it.check_in_date,
-          checkout: it.check_out_date,
-          qty: it.quantity,
-          cash: parseFloat(it.cash_amount) || 0,
-          online: parseFloat(it.online_amount) || 0,
-          amount: parseFloat(it.total_amount) || 0
-        }))
+        items: (itemsRows || []).map(it => {
+          const rawRoom = it.room_category || 'A/C DELUXE ROOM';
+          let baseRoom = rawRoom;
+          let adv = 0;
+          let advDate = '';
+          if (rawRoom.includes('||adv:')) {
+            const parts = rawRoom.split('||adv:');
+            baseRoom = parts[0];
+            const advParts = (parts[1] || '').split(':');
+            adv = parseFloat(advParts[0]) || 0;
+            advDate = advParts.slice(1).join(':') || '';
+          }
+          return {
+            room: baseRoom,
+            description: baseRoom,
+            checkin: it.check_in_date,
+            checkout: it.check_out_date,
+            qty: it.quantity,
+            cash: parseFloat(it.cash_amount) || 0,
+            online: parseFloat(it.online_amount) || 0,
+            advance: adv,
+            advance_date: advDate,
+            amount: parseFloat(it.total_amount) || 0
+          };
+        })
       };
     } catch (e) {
       console.error('Error fetching invoice by id:', e);
@@ -211,6 +227,8 @@ const AppDB = {
     const items = (payload.items || []).map((it, idx) => {
       const cash = parseFloat(it.cash) || 0;
       const online = parseFloat(it.online) || 0;
+      const adv = parseFloat(it.advance) || 0;
+      const advDate = it.advance_date || '';
       const qty = parseInt(it.qty, 10) || 1;
       const rowCash = Math.round(cash * qty * 100) / 100;
       const rowOnline = Math.round(online * qty * 100) / 100;
@@ -220,9 +238,12 @@ const AppDB = {
       totalCash += rowCash;
       totalOnline += rowOnline;
 
+      const baseRoom = it.description || it.room || 'A/C DELUXE ROOM';
+      const roomCategory = (adv > 0 || advDate) ? `${baseRoom}||adv:${adv}:${advDate}` : baseRoom;
+
       return {
         item_index: idx + 1,
-        room_category: it.description || it.room || 'A/C DELUXE ROOM',
+        room_category: roomCategory,
         check_in_date: it.checkin || '',
         check_out_date: it.checkout || '',
         quantity: qty,
