@@ -1,4 +1,4 @@
-/* 
+ /* 
    Nayak's Sujay Minimal Fast GST Billing Platform
    Persistent left sidebar with non-emoji dropdown archive & search,
    live editable A4 invoice sheet, Excel table with Cash & Online subcolumns,
@@ -759,6 +759,20 @@ table.excel-table tr.data-row:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.cell-row-total-inp:hover,
+.cell-row-total-inp:focus {
+  border: 1px dashed var(--accent) !important;
+  background: #FFFFFF !important;
+  outline: none !important;
+}
+
+#inp-grand-total:hover,
+#inp-grand-total:focus {
+  border: 1px dashed var(--accent) !important;
+  background: #FFFFFF !important;
+  outline: none !important;
 }
 
 /* Add Row bar */

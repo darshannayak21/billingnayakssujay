@@ -1,4 +1,4 @@
-/**
+ /**
  * Supabase Cloud PostgreSQL Adapter for Nayak's Sujay
  * Completely replaces SQLite & Python backend with high-capacity cloud database.
  * Project: https://hqknarferevbofipxucu.supabase.co
@@ -186,7 +186,7 @@ const AppDB = {
         total_in_words: inv.total_in_words,
         notes: inv.notes,
         terms: inv.terms,
-        items: (itemsRows || []).map(it => {
+          items: (itemsRows || []).map(it => {
           const rawRoom = it.room_category || 'A/C DELUXE ROOM';
           let baseRoom = rawRoom;
           let adv = 0;
@@ -232,7 +232,8 @@ const AppDB = {
       const qty = parseInt(it.qty, 10) || 1;
       const rowCash = Math.round(cash * qty * 100) / 100;
       const rowOnline = Math.round(online * qty * 100) / 100;
-      const rowTotal = Math.round((rowCash + rowOnline) * 100) / 100;
+      const rowAdv = Math.round(adv * qty * 100) / 100;
+      const rowTotal = Math.round((rowCash + rowOnline + rowAdv) * 100) / 100;
 
       subtotal += rowTotal;
       totalCash += rowCash;
@@ -261,7 +262,10 @@ const AppDB = {
     const sgstRate = parseFloat(payload.sgst_rate) || 2.5;
     const cgstAmount = Math.round(subtotal * (cgstRate / 100) * 100) / 100;
     const sgstAmount = Math.round(subtotal * (sgstRate / 100) * 100) / 100;
-    const grandTotal = Math.round((subtotal + cgstAmount + sgstAmount) * 100) / 100;
+    const autoGrandTotal = Math.round((subtotal + cgstAmount + sgstAmount) * 100) / 100;
+    const grandTotal = (payload.grand_total !== undefined && payload.grand_total !== null && !isNaN(payload.grand_total) && parseFloat(payload.grand_total) > 0)
+      ? Math.round(parseFloat(payload.grand_total) * 100) / 100
+      : autoGrandTotal;
     const totalInWords = Utils.numberToWords ? Utils.numberToWords(grandTotal) : (Utils.numberToWordsIndian ? Utils.numberToWordsIndian(grandTotal) : '');
 
     let seq = 1;

@@ -14,6 +14,7 @@ const InvoiceEditor = {
   lastSavedPayloadStr: null,
   isSaving: false,
   queuedSave: false,
+  manualGrandTotalOverride: null,
 
   // 2-Click Date Range / Advance Calendar Controller
   datePicker: {
@@ -445,6 +446,7 @@ const InvoiceEditor = {
 
   async resetToNewInvoice() {
     this.currentInvoiceId = null;
+    this.manualGrandTotalOverride = null;
     this.isDirty = false;
     this.lastSavedPayloadStr = null;
     if (this.autosaveTimer) {
@@ -508,7 +510,7 @@ const InvoiceEditor = {
     const presets = this.getRoomPresets();
 
     tbody.innerHTML = this.items.map((it, idx) => {
-      const rowTotal = ((parseFloat(it.cash) || 0) + (parseFloat(it.online) || 0)) * (parseInt(it.qty) || 1);
+      const rowTotal = Math.round(((parseFloat(it.cash) || 0) + (parseFloat(it.online) || 0) + (parseFloat(it.advance) || 0)) * (parseInt(it.qty) || 1) * 100) / 100;
       return `
         <tr class="data-row" data-index="${idx}">
           <td style="text-align: center; color: #555; width: 32px; padding: 4px 1px; font-weight: 500;">
@@ -583,9 +585,12 @@ const InvoiceEditor = {
             </div>
           </td>
 
-          <!-- Row Total (110px, perfectly aligned to table boundary) -->
-          <td class="cell-row-total" style="width: 110px; text-align: right; font-weight: 700; color: #111; padding: 5px 8px 5px 4px; white-space: nowrap; font-size: 11.5px; box-sizing: border-box; overflow: hidden; border-right: none !important;">
-            ₹ ${Utils.formatCurrency(rowTotal)}
+          <!-- Row Total (110px, editable and automatic) -->
+          <td class="cell-row-total" style="width: 110px; text-align: right; font-weight: 700; color: #111; padding: 3px 6px 3px 2px; white-space: nowrap; font-size: 11.5px; box-sizing: border-box; overflow: hidden; border-right: none !important;">
+            <div style="display: flex; align-items: center; justify-content: flex-end; gap: 2px; width: 100%;">
+              <span style="font-size: 11px; color: #444;">₹</span>
+              <input type="number" step="0.01" min="0" class="inline-input cell-row-total-inp bold" data-index="${idx}" value="${rowTotal}" style="width: 80px; text-align: right; font-size: 11.5px; padding: 2px 2px;" placeholder="0" title="Calculates automatically from Cash + Online + Advance. You can also edit directly." />
+            </div>
           </td>
         </tr>
       `;
@@ -595,12 +600,13 @@ const InvoiceEditor = {
   updateRowTotalCell(idx) {
     const it = this.items[idx];
     if (!it) return;
-    const rowTotal = ((parseFloat(it.cash) || 0) + (parseFloat(it.online) || 0)) * (parseInt(it.qty) || 1);
+    const rowTotal = Math.round(((parseFloat(it.cash) || 0) + (parseFloat(it.online) || 0) + (parseFloat(it.advance) || 0)) * (parseInt(it.qty) || 1) * 100) / 100;
+    it.amount = rowTotal;
     const rowEl = document.querySelector(`tr.data-row[data-index="${idx}"]`);
     if (rowEl) {
-      const totalTd = rowEl.querySelector('.cell-row-total');
-      if (totalTd) {
-        totalTd.textContent = `₹ ${Utils.formatCurrency(rowTotal)}`;
+      const totalInp = rowEl.querySelector('.cell-row-total-inp');
+      if (totalInp && document.activeElement !== totalInp) {
+        totalInp.value = rowTotal;
       }
     }
   },
@@ -614,6 +620,7 @@ const InvoiceEditor = {
 
     // Checkout date always reflects invoice date
     document.getElementById('inp-invoice-date').value = checkout;
+    this.manualGrandTotalOverride = null;
 
     this.items.push({
       description: defaultDesc,
@@ -643,6 +650,7 @@ const InvoiceEditor = {
     if (this.datePicker && this.datePicker.close) {
       this.datePicker.close();
     }
+    this.manualGrandTotalOverride = null;
     this.items.splice(index, 1);
 
     // Update invoice date to reflect last row checkout date if present
@@ -666,18 +674,26 @@ const InvoiceEditor = {
     let totalOnline = 0;
     let totalAdvance = 0;
 
-    this.items.forEach(it => {
+    this.items.forEach((it, idx) => {
       const q = parseInt(it.qty, 10) || 1;
       const c = parseFloat(it.cash) || 0;
       const o = parseFloat(it.online) || 0;
       const a = parseFloat(it.advance) || 0;
-      const rowAmt = (c + o) * q;
+      const rowAmt = Math.round((c + o + a) * q * 100) / 100;
       it.amount = rowAmt;
 
       totalCash += (c * q);
       totalOnline += (o * q);
-      totalAdvance += a;
+      totalAdvance += (a * q);
       subtotal += rowAmt;
+
+      const rowEl = document.querySelector(`tr.data-row[data-index="${idx}"]`);
+      if (rowEl) {
+        const totalInp = rowEl.querySelector('.cell-row-total-inp');
+        if (totalInp && document.activeElement !== totalInp) {
+          totalInp.value = rowAmt;
+        }
+      }
     });
 
     subtotal = Math.round(subtotal * 100) / 100;
@@ -690,12 +706,21 @@ const InvoiceEditor = {
 
     const cgstAmt = Math.round(subtotal * (cgstRate / 100.0) * 100) / 100;
     const sgstAmt = Math.round(subtotal * (sgstRate / 100.0) * 100) / 100;
-    const grandTotal = Math.round((subtotal + cgstAmt + sgstAmt) * 100) / 100;
+    const autoGrandTotal = Math.round((subtotal + cgstAmt + sgstAmt) * 100) / 100;
+
+    const grandTotal = (this.manualGrandTotalOverride !== null && this.manualGrandTotalOverride !== undefined && this.manualGrandTotalOverride > 0)
+      ? this.manualGrandTotalOverride
+      : autoGrandTotal;
 
     document.getElementById('val-subtotal').textContent = Utils.formatCurrency(subtotal);
     document.getElementById('val-cgst').textContent = Utils.formatCurrency(cgstAmt);
     document.getElementById('val-sgst').textContent = Utils.formatCurrency(sgstAmt);
-    document.getElementById('val-grand-total').textContent = `₹ ${Utils.formatCurrency(grandTotal)}`;
+    
+    const totalInp = document.getElementById('inp-grand-total');
+    if (totalInp && document.activeElement !== totalInp) {
+      totalInp.value = Utils.formatCurrency(grandTotal);
+    }
+
     document.getElementById('val-words').textContent = Utils.numberToWords(grandTotal);
     
     let summaryText = `Cash Total: ₹ ${Utils.formatCurrency(totalCash)}  |  Online Total: ₹ ${Utils.formatCurrency(totalOnline)}`;
@@ -769,18 +794,39 @@ const InvoiceEditor = {
         document.getElementById('inp-invoice-date').value = e.target.value;
       } else if (e.target.classList.contains('cell-qty')) {
         this.items[idx].qty = parseInt(e.target.value, 10) || 1;
+        this.manualGrandTotalOverride = null;
         this.updateRowTotalCell(idx);
         this.recalculate();
       } else if (e.target.classList.contains('cell-cash')) {
         this.items[idx].cash = parseFloat(e.target.value) || 0;
+        this.manualGrandTotalOverride = null;
         this.updateRowTotalCell(idx);
         this.recalculate();
       } else if (e.target.classList.contains('cell-online')) {
         this.items[idx].online = parseFloat(e.target.value) || 0;
+        this.manualGrandTotalOverride = null;
         this.updateRowTotalCell(idx);
         this.recalculate();
       } else if (e.target.classList.contains('cell-advance')) {
         this.items[idx].advance = parseFloat(e.target.value) || 0;
+        this.manualGrandTotalOverride = null;
+        this.updateRowTotalCell(idx);
+        this.recalculate();
+      } else if (e.target.classList.contains('cell-row-total-inp')) {
+        const newRowTotal = parseFloat(e.target.value) || 0;
+        const q = parseInt(this.items[idx].qty, 10) || 1;
+        const c = parseFloat(this.items[idx].cash) || 0;
+        const a = parseFloat(this.items[idx].advance) || 0;
+        // Adjust online payment so cash + online + advance equals total / qty
+        const newOnline = Math.max(0, Math.round(((newRowTotal / q) - c - a) * 100) / 100);
+        this.items[idx].online = newOnline;
+        const rowEl = document.querySelector(`tr.data-row[data-index="${idx}"]`);
+        if (rowEl) {
+          const onlineInp = rowEl.querySelector('.cell-online');
+          if (onlineInp) onlineInp.value = newOnline;
+        }
+        this.items[idx].amount = newRowTotal;
+        this.manualGrandTotalOverride = null;
         this.recalculate();
       }
     });
@@ -894,6 +940,48 @@ const InvoiceEditor = {
       });
       sheet.addEventListener('change', () => {
         this.scheduleAutosave(300);
+      });
+    }
+
+    // Allow user to manually change total amount if needed
+    const totalInp = document.getElementById('inp-grand-total');
+    if (totalInp) {
+      totalInp.addEventListener('focus', () => {
+        const cur = (this.currentTotals && this.currentTotals.grandTotal !== undefined) ? this.currentTotals.grandTotal : 0;
+        totalInp.value = cur;
+        totalInp.select();
+      });
+
+      totalInp.addEventListener('input', (e) => {
+        const raw = e.target.value.replace(/,/g, '').trim();
+        const num = parseFloat(raw);
+        if (!isNaN(num)) {
+          this.manualGrandTotalOverride = Math.round(num * 100) / 100;
+          if (this.currentTotals) {
+            this.currentTotals.grandTotal = this.manualGrandTotalOverride;
+          }
+          document.getElementById('val-words').textContent = Utils.numberToWords(this.manualGrandTotalOverride);
+          if (this.currentInvoiceId) {
+            const activeCard = document.querySelector(`.receipt-card[data-id="${this.currentInvoiceId}"]`) || document.querySelector('.receipt-card.active');
+            if (activeCard) {
+              const amtSpan = activeCard.querySelector('.receipt-card-header span:last-child');
+              if (amtSpan) {
+                amtSpan.textContent = `₹ ${Utils.formatCurrency(this.manualGrandTotalOverride)}`;
+              }
+            }
+          }
+          this.scheduleAutosave(350);
+        }
+      });
+
+      totalInp.addEventListener('blur', () => {
+        if (totalInp.value.trim() === '') {
+          this.manualGrandTotalOverride = null;
+          this.recalculate();
+        } else {
+          const cur = (this.currentTotals && this.currentTotals.grandTotal !== undefined) ? this.currentTotals.grandTotal : 0;
+          totalInp.value = Utils.formatCurrency(cur);
+        }
       });
     }
 
@@ -1145,6 +1233,10 @@ const InvoiceEditor = {
       });
     }
 
+    const currentGrandTotal = (this.manualGrandTotalOverride !== null && this.manualGrandTotalOverride !== undefined && this.manualGrandTotalOverride > 0)
+      ? this.manualGrandTotalOverride
+      : (this.currentTotals ? this.currentTotals.grandTotal : 0);
+
     return {
       invoice_number: document.getElementById('inp-invoice-number').value.trim(),
       invoice_date: document.getElementById('inp-invoice-date').value,
@@ -1156,6 +1248,7 @@ const InvoiceEditor = {
       cgst_rate: this.settings ? this.settings.cgst_rate : 2.5,
       sgst_rate: this.settings ? this.settings.sgst_rate : 2.5,
       notes: document.getElementById('inp-notes').value.trim(),
+      grand_total: currentGrandTotal,
       items: this.items
     };
   },
@@ -1288,6 +1381,12 @@ const InvoiceEditor = {
         if (inp.classList.contains('cell-advance')) {
           const advNum = parseFloat(val) || 0;
           val = advNum > 0 ? Utils.formatCurrency(advNum) : '0';
+        } else if (inp.classList.contains('cell-row-total-inp')) {
+          const totalNum = parseFloat(val) || 0;
+          val = Utils.formatCurrency(totalNum);
+        } else if (inp.id === 'inp-grand-total') {
+          const cleanNum = parseFloat(val.replace(/,/g, '')) || 0;
+          val = Utils.formatCurrency(cleanNum);
         }
         const isBold = inp.classList.contains('bold') || window.getComputedStyle(inp).fontWeight >= 600;
         span.className = 'pdf-clean-text' + (isBold ? ' bold' : '');
@@ -1421,16 +1520,21 @@ const InvoiceEditor = {
     this.items = (inv.items && inv.items.length > 0) ? inv.items.map(it => {
       const cin = Utils.isoToDMY(it.checkin || inv.invoice_date);
       const cout = Utils.isoToDMY(it.checkout || inv.invoice_date);
+      const cash = it.cash !== undefined ? it.cash : (it.amount || 0);
+      const online = it.online !== undefined ? it.online : 0;
+      const advance = it.advance !== undefined ? it.advance : 0;
+      const qty = it.qty || 1;
+      const rowAmt = it.amount || Math.round(((parseFloat(cash) || 0) + (parseFloat(online) || 0) + (parseFloat(advance) || 0)) * qty * 100) / 100;
       return {
         description: it.description || it.room || 'A/C DELUXE ROOM',
         checkin: cin,
         checkout: cout,
-        qty: it.qty || 1,
-        cash: it.cash !== undefined ? it.cash : (it.amount || 0),
-        online: it.online !== undefined ? it.online : 0,
-        advance: it.advance !== undefined ? it.advance : 0,
+        qty: qty,
+        cash: cash,
+        online: online,
+        advance: advance,
         advance_date: it.advance_date || '',
-        amount: it.amount || 0
+        amount: rowAmt
       };
     }) : [{
       description: 'A/C DELUXE ROOM',
@@ -1443,6 +1547,10 @@ const InvoiceEditor = {
       advance_date: '',
       amount: inv.subtotal
     }];
+
+    this.manualGrandTotalOverride = (inv.grand_total !== undefined && inv.grand_total !== null && !isNaN(inv.grand_total) && parseFloat(inv.grand_total) > 0)
+      ? parseFloat(inv.grand_total)
+      : null;
 
     // Last row's checkout reflects invoice date
     if (this.items.length > 0) {
