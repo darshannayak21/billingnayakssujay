@@ -130,12 +130,16 @@ const AppDB = {
 
   async getRecentInvoices(searchQuery = '') {
     try {
-      let endpoint = 'invoices?select=*&order=created_at.desc&limit=50';
+      let rows = [];
       if (searchQuery && searchQuery.trim()) {
         let cleanQ = searchQuery.trim();
         // Normalize / to - for date searching (e.g. 14/11/2026 -> 14-11-2026)
         cleanQ = cleanQ.replace(/\//g, '-');
         const q = encodeURIComponent(`%${cleanQ}%`);
+        const isPureDigits = /^\d+$/.test(cleanQ);
+        const billNumMatch = cleanQ.match(/^(?:inv[-_\s]*|#)?0*(\d+)$/i);
+        const matchedSeq = billNumMatch ? parseInt(billNumMatch[1], 10) : null;
+
         const orFilters = [
           `invoice_number.ilike.${q}`,
           `bill_to_name.ilike.${q}`,
@@ -144,17 +148,70 @@ const AppDB = {
           `bill_to_gstin.ilike.${q}`,
           `notes.ilike.${q}`
         ];
-        if (/^\d+$/.test(cleanQ)) {
-          const num = parseInt(cleanQ, 10);
-          orFilters.push(`sequence_number.eq.${num}`);
-          if (String(num) !== cleanQ) {
-            orFilters.push(`invoice_number.ilike.${encodeURIComponent(`%${num}%`)}`);
-          }
+        if (matchedSeq !== null && !isNaN(matchedSeq)) {
+          orFilters.push(`sequence_number.eq.${matchedSeq}`);
         }
-        endpoint = `invoices?select=*&or=(${orFilters.join(',')})&order=created_at.desc&limit=100`;
+
+        const broadEndpoint = `invoices?select=*&or=(${orFilters.join(',')})&order=created_at.desc&limit=100`;
+
+        // Fetch exact bill number / sequence matches separately in parallel so limit=100 never hides older bills
+        if (matchedSeq !== null && !isNaN(matchedSeq)) {
+          const exactQ = encodeURIComponent(cleanQ);
+          const exactEndpoint = `invoices?select=*&or=(invoice_number.ilike.${exactQ},sequence_number.eq.${matchedSeq})&order=created_at.desc&limit=50`;
+          const [exactRows, broadRows] = await Promise.all([
+            this.query(exactEndpoint),
+            this.query(broadEndpoint)
+          ]);
+          const seen = new Set();
+          rows = [];
+          for (const r of [...(exactRows || []), ...(broadRows || [])]) {
+            if (!seen.has(r.id)) {
+              seen.add(r.id);
+              rows.push(r);
+            }
+          }
+        } else {
+          rows = (await this.query(broadEndpoint)) || [];
+        }
+
+        // Rank results so exact bill number / sequence matches ALWAYS appear first at the top
+        const qLower = cleanQ.toLowerCase();
+        const getRank = (r) => {
+          const invNum = String(r.invoice_number || '').trim().toLowerCase();
+          if (invNum === qLower) return 0;
+          if (matchedSeq !== null) {
+            const stripped = invNum.replace(/\D+/g, '').replace(/^0+/, '');
+            if (invNum && (Number(r.sequence_number) === matchedSeq || (stripped && stripped === String(matchedSeq)))) {
+              return 1;
+            }
+            if (Number(r.sequence_number) === matchedSeq) return 2;
+          }
+          if (invNum.startsWith(qLower)) return 3;
+          if (invNum.includes(qLower)) return 4;
+          const name = String(r.bill_to_name || '').toLowerCase();
+          if (name.startsWith(qLower)) return 5;
+          if (name.includes(qLower)) return 6;
+          const dt = String(r.invoice_date || '').toLowerCase();
+          if (dt.includes(qLower)) return 7;
+          return 8;
+        };
+
+        rows.sort((a, b) => {
+          const ra = getRank(a);
+          const rb = getRank(b);
+          if (ra !== rb) return ra - rb;
+          if (isPureDigits) {
+            const sa = Number(a.sequence_number) || 0;
+            const sb = Number(b.sequence_number) || 0;
+            if (sa !== sb) return sa - sb;
+          }
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+        });
+      } else {
+        rows = (await this.query('invoices?select=*&order=created_at.desc&limit=50')) || [];
       }
-      const rows = await this.query(endpoint);
-      return (rows || []).map(r => ({
+
+      return rows.map(r => ({
         id: r.id,
         invoice_number: r.invoice_number,
         sequence_number: r.sequence_number,
