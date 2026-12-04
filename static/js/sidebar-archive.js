@@ -277,8 +277,12 @@ const SidebarArchive = {
 
   async searchReceipts(q) {
     const container = document.getElementById('panel-recent-receipts');
-    // Switch to recent tab to show search results
-    document.getElementById('tab-recent-receipts').click();
+    // Switch to recent tab UI without triggering loadRecentReceipts() race
+    this.currentTab = 'recent';
+    document.getElementById('tab-recent-receipts').classList.add('active');
+    document.getElementById('tab-archive-tree').classList.remove('active');
+    container.style.display = 'block';
+    document.getElementById('panel-archive-tree').style.display = 'none';
 
     if (!q || !q.trim()) {
       this.loadRecentReceipts();

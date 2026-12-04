@@ -136,7 +136,22 @@ const AppDB = {
         // Normalize / to - for date searching (e.g. 14/11/2026 -> 14-11-2026)
         cleanQ = cleanQ.replace(/\//g, '-');
         const q = encodeURIComponent(`%${cleanQ}%`);
-        endpoint = `invoices?select=*&or=(invoice_number.ilike.${q},bill_to_name.ilike.${q},invoice_date.ilike.${q},bill_to_address.ilike.${q},bill_to_gstin.ilike.${q},notes.ilike.${q})&order=created_at.desc&limit=100`;
+        const orFilters = [
+          `invoice_number.ilike.${q}`,
+          `bill_to_name.ilike.${q}`,
+          `invoice_date.ilike.${q}`,
+          `bill_to_address.ilike.${q}`,
+          `bill_to_gstin.ilike.${q}`,
+          `notes.ilike.${q}`
+        ];
+        if (/^\d+$/.test(cleanQ)) {
+          const num = parseInt(cleanQ, 10);
+          orFilters.push(`sequence_number.eq.${num}`);
+          if (String(num) !== cleanQ) {
+            orFilters.push(`invoice_number.ilike.${encodeURIComponent(`%${num}%`)}`);
+          }
+        }
+        endpoint = `invoices?select=*&or=(${orFilters.join(',')})&order=created_at.desc&limit=100`;
       }
       const rows = await this.query(endpoint);
       return (rows || []).map(r => ({
