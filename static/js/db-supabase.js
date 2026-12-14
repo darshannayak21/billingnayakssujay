@@ -109,28 +109,22 @@ const AppDB = {
   },
 
   async getNextInvoiceNumber() {
-    try {
-      const data = await this.query('invoices?select=sequence_number&order=sequence_number.desc&limit=1');
-      let nextSeq = 1;
-      if (data && data.length > 0 && typeof data[0].sequence_number === 'number') {
-        nextSeq = data[0].sequence_number + 1;
-      }
-      const settings = await this.getSettings();
-      const prefix = settings.invoice_prefix || 'INV-';
-      const padded = String(nextSeq).padStart(3, '0');
-      return {
-        sequence_number: nextSeq,
-        invoice_number: `${prefix}${padded}`
-      };
-    } catch (e) {
-      console.error('Error calculating next invoice number:', e);
-      return { sequence_number: 1, invoice_number: 'INV-001' };
+    const data = await this.query('invoices?select=sequence_number&order=sequence_number.desc&limit=1');
+    let nextSeq = 1;
+    if (data && data.length > 0 && typeof data[0].sequence_number === 'number') {
+      nextSeq = data[0].sequence_number + 1;
     }
+    const settings = await this.getSettings();
+    const prefix = settings.invoice_prefix || 'INV-';
+    const padded = String(nextSeq).padStart(3, '0');
+    return {
+      sequence_number: nextSeq,
+      invoice_number: `${prefix}${padded}`
+    };
   },
 
   async getRecentInvoices(searchQuery = '') {
-    try {
-      let rows = [];
+    let rows = [];
       if (searchQuery && searchQuery.trim()) {
         let cleanQ = searchQuery.trim();
         // Normalize / to - for date searching (e.g. 14/11/2026 -> 14-11-2026)
@@ -224,10 +218,6 @@ const AppDB = {
         total_online: parseFloat(r.online_amount) || 0,
         created_at: r.created_at
       }));
-    } catch (e) {
-      console.error('Error fetching recent invoices:', e);
-      return [];
-    }
   },
 
   async getInvoiceById(id) {
@@ -411,16 +401,47 @@ const AppDB = {
     return true;
   },
 
-  async clearAllInvoices() {
-    await this.query('invoice_items', { method: 'DELETE' });
-    await this.query('invoices', { method: 'DELETE' });
+  async fetchAllPages(baseEndpoint, pageSize = 1000, maxPages = 50) {
+    const allRows = [];
+    for (let page = 0; page < maxPages; page++) {
+      const sep = baseEndpoint.includes('?') ? '&' : '?';
+      const batch = await this.query(`${baseEndpoint}${sep}limit=${pageSize}&offset=${page * pageSize}`);
+      if (!batch || batch.length === 0) break;
+      allRows.push(...batch);
+      if (batch.length < pageSize) break;
+    }
+    return allRows;
+  },
+
+  async exportAllBackup() {
+    const [settings, invoices, invoiceItems] = await Promise.all([
+      this.query('settings?select=*'),
+      this.fetchAllPages('invoices?select=*&order=sequence_number.asc,id.asc'),
+      this.fetchAllPages('invoice_items?select=*&order=invoice_id.asc,item_index.asc')
+    ]);
+    return {
+      exported_at: new Date().toISOString(),
+      supabase_project: SUPABASE_URL,
+      invoice_count: invoices.length,
+      item_count: invoiceItems.length,
+      settings: settings || [],
+      invoices,
+      invoice_items: invoiceItems
+    };
+  },
+
+  async clearAllInvoices(confirmToken = '') {
+    if (confirmToken !== 'CONFIRM_DELETE_ALL_INVOICES') {
+      throw new Error('Refusing to clear all invoices without explicit confirmation token.');
+    }
+    await this.query('invoice_items?id=gt.0', { method: 'DELETE' });
+    await this.query('invoices?id=gt.0', { method: 'DELETE' });
     return true;
   },
 
   async getArchiveTree() {
-    try {
-      const rows = await this.query('invoices?select=id,invoice_number,sequence_number,invoice_date,bill_to_name,total_amount&order=sequence_number.desc&limit=1000');
-      if (!rows) return {};
+    const rows = await this.fetchAllPages('invoices?select=id,invoice_number,sequence_number,invoice_date,bill_to_name,total_amount&order=sequence_number.desc');
+    if (!rows || rows.length === 0) return {};
 
       const parseDateSafely = (dateStr) => {
         if (!dateStr) return null;
@@ -493,10 +514,6 @@ const AppDB = {
       });
 
       return tree;
-    } catch (e) {
-      console.error('Error building archive tree from Supabase:', e);
-      return {};
-    }
   }
 };
 

@@ -70,7 +70,7 @@ const SidebarArchive = {
       }
     } catch (e) {
       console.error('Error fetching recent receipts:', e);
-      container.innerHTML = '<p style="color:#AA0000; font-size:11px; padding:12px; text-align:center;">Failed to load receipts.</p>';
+      container.innerHTML = this.renderConnectionErrorHtml('Failed to load bills.');
     }
   },
 
@@ -115,8 +115,18 @@ const SidebarArchive = {
       }
     } catch (e) {
       console.error('Tree load error:', e);
-      container.innerHTML = '<p style="color:#AA0000; font-size:11px; padding:12px; text-align:center;">Failed to load tree.</p>';
+      container.innerHTML = this.renderConnectionErrorHtml('Failed to load archive tree.');
     }
+  },
+
+  renderConnectionErrorHtml(title) {
+    return `
+      <div style="margin: 10px; padding: 12px; background: #FEF2F2; border: 1px solid #FECACA; border-radius: 6px; color: #991B1B; font-size: 11px; line-height: 1.45; text-align: left;">
+        <div style="font-weight: 700; margin-bottom: 4px;">${Utils.escapeHtml(title)} — Database Unreachable</div>
+        <div>Cannot connect to Supabase. Your project may be <b>paused due to inactivity</b> or your internet/DNS is blocked. <b>Your bills are not deleted</b> if the project is paused — open Supabase Dashboard and click <b>Resume project</b>.</div>
+        <button type="button" onclick="SidebarArchive.loadRecentReceipts(); SidebarArchive.loadArchiveTree();" style="margin-top: 8px; padding: 4px 10px; font-size: 11px; font-weight: 600; background: #991B1B; color: #FFF; border: none; border-radius: 4px; cursor: pointer;">Retry Connection</button>
+      </div>
+    `;
   },
 
   renderDropdownTree(tree, container) {
@@ -347,6 +357,43 @@ const SidebarArchive = {
       }
     } catch (e) {
       console.error('Error loading bill:', e);
+    }
+  },
+
+  async downloadBackup() {
+    const btn = document.getElementById('btn-export-backup');
+    const origText = btn ? btn.textContent : 'Download JSON';
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Exporting...';
+    }
+    try {
+      if (!window.AppDB) {
+        throw new Error('Cloud backup is only available in Supabase mode.');
+      }
+      const backup = await window.AppDB.exportAllBackup();
+      const jsonStr = JSON.stringify(backup, null, 2);
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const dateStamp = new Date().toISOString().slice(0, 10);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `nayak_sujay_bills_backup_${dateStamp}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      if (window.InvoiceEditor && window.InvoiceEditor.showToast) {
+        window.InvoiceEditor.showToast(`Exported ${backup.invoice_count} bills to JSON backup.`);
+      }
+    } catch (e) {
+      console.error('Backup export failed:', e);
+      alert('Failed to export backup: ' + (e.message || e));
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
     }
   }
 };

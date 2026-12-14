@@ -1,0 +1,34 @@
+name: Supabase Keep-Alive Ping
+
+on:
+  schedule:
+    # Run every 2 days at 06:00 UTC to keep the Supabase free-tier project active
+    # (Supabase pauses free projects after 7 days of inactivity)
+    - cron: '0 6 */2 * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase REST & PostgreSQL
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || 'https://hqknarferevbofipxucu.supabase.co' }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_ANON_KEY || 'sb_publishable_jxaSNbOH4iJoWsBIOj1Cbw_zyhlOqUA' }}
+        run: |
+          set -euo pipefail
+          echo "Pinging Supabase settings table..."
+          curl --fail-with-body -sS -X GET \
+            "${SUPABASE_URL}/rest/v1/settings?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}" \
+            -H "Content-Type: application/json"
+          echo ""
+          echo "Pinging Supabase invoices table..."
+          curl --fail-with-body -sS -X GET \
+            "${SUPABASE_URL}/rest/v1/invoices?select=id&limit=1" \
+            -H "apikey: ${SUPABASE_KEY}" \
+            -H "Authorization: Bearer ${SUPABASE_KEY}" \
+            -H "Content-Type: application/json"
+          echo ""
+          echo "Supabase keep-alive ping succeeded at $(date -u +"%Y-%m-%dT%H:%M:%SZ")."

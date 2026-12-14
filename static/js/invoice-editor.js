@@ -475,6 +475,7 @@ const InvoiceEditor = {
       }
     } catch (e) {
       console.error('Error getting next invoice number:', e);
+      this.updateAutosaveStatus('error', 'DB Offline');
     }
 
     // Invoice Date matches Checkout Date in DD-MM-YYYY

@@ -129,6 +129,13 @@
           <p style="color:#888; font-size:12px; padding:12px; text-align:center;">Loading archive folders...</p>
         </div>
       </div>
+
+      <div class="sidebar-footer" style="padding: 8px 12px; border-top: 1px solid #E5E7EB; background: #FAFAFA; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;">
+        <span style="font-size: 11px; color: #6B7280; font-weight: 500;">Cloud Backup</span>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-export-backup" onclick="SidebarArchive.downloadBackup()" style="height: 26px; padding: 0 10px; font-size: 11px;" title="Download a full JSON backup of all bills from Supabase">
+          Download JSON
+        </button>
+      </div>
     </aside>
 
     <!-- CENTRAL WORKSPACE: The Live Editable A4 Invoice Sheet -->
